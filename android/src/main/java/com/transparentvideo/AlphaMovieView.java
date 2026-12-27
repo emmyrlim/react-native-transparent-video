@@ -49,6 +49,9 @@ public class AlphaMovieView extends GLTextureView {
     private static final int NOT_DEFINED_COLOR = 0;
     private static final int TIME_DETECTION_INTERVAL_MS = 100;
     private static final int DEFAULT_PROGRESS_INTERVAL_MS = 250;
+    // How far from its end a video that ended is sought to draw its last frame again
+    private static final int LAST_FRAME_OFFSET_MS = 100;
+    private static final int LAST_FRAME_TIMEOUT_MS = 500;
 
     private static final String TAG = "AlphaMovieView";
 
@@ -115,6 +118,21 @@ public class AlphaMovieView extends GLTextureView {
             }
             notifyProgress();
             handler.postDelayed(this, progressIntervalMs);
+        }
+    };
+
+    final Runnable lastFrameFallback = new Runnable() {
+        public void run() {
+            if (state != PlayerState.COMPLETED || !hasEnded || renderer.hasFrame()) {
+                return;
+            }
+            // There was no frame that close to the end, for example because the audio is longer
+            // than the video: settle for the last key frame
+            try {
+                mediaPlayer.seekTo(durationMs);
+            } catch (IllegalStateException e) {
+                Log.w(TAG, "Could not draw the last frame: " + e.getMessage());
+            }
         }
     };
 
@@ -233,10 +251,16 @@ public class AlphaMovieView extends GLTextureView {
         surface.release();
         if (state == PlayerState.INITIALIZED) {
             prepareIfReady();
-        } else if (state == PlayerState.PAUSED || state == PlayerState.PREPARED) {
+        } else if (isPrepared() && state != PlayerState.STARTED) {
             // The surface was created again (the view was detached and attached back). A player
             // that is not playing does not draw on it by itself, seeking makes it draw a frame.
-            seekPlayer(mediaPlayer.getCurrentPosition());
+            if (hasEnded) {
+                handler.removeCallbacks(lastFrameFallback);
+                seekPlayer(Math.max(durationMs - LAST_FRAME_OFFSET_MS, 0));
+                handler.postDelayed(lastFrameFallback, LAST_FRAME_TIMEOUT_MS);
+            } else {
+                seekPlayer(mediaPlayer.getCurrentPosition());
+            }
         }
     }
 
@@ -369,6 +393,7 @@ public class AlphaMovieView extends GLTextureView {
         }
         state = PlayerState.PREPARED;
         durationMs = Math.max(mp.getDuration(), 0);
+        renderer.onVideoLoaded();
         applyLooping();
         applyVolume();
         updateVideoSize(mp.getVideoWidth(), mp.getVideoHeight());
@@ -391,7 +416,8 @@ public class AlphaMovieView extends GLTextureView {
     }
 
     private void onPlayerCompleted() {
-        if (state == PlayerState.ERROR || state == PlayerState.RELEASED) {
+        if (state == PlayerState.ERROR || state == PlayerState.RELEASED
+                || state == PlayerState.COMPLETED) {
             return;
         }
         if (onVideoEndedListener != null) {
@@ -664,6 +690,7 @@ public class AlphaMovieView extends GLTextureView {
     private void stopTimers() {
         handler.removeCallbacks(timeDetector);
         handler.removeCallbacks(progressReporter);
+        handler.removeCallbacks(lastFrameFallback);
     }
 
     private void startPlayer() {
@@ -672,6 +699,10 @@ public class AlphaMovieView extends GLTextureView {
             return;
         }
         boolean isFirstStart = state == PlayerState.PREPARED;
+        if (hasEnded) {
+            // The player may have been moved off its end to draw its last frame again
+            seekPlayer(0);
+        }
         try {
             mediaPlayer.start();
         } catch (IllegalStateException e) {
@@ -740,6 +771,7 @@ public class AlphaMovieView extends GLTextureView {
         }
         stopTimers();
         mediaPlayer.reset();
+        renderer.clearVideo();
         state = PlayerState.IDLE;
         hasEnded = false;
         pendingSeekMs = NOT_DEFINED;
