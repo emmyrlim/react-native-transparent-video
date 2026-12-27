@@ -163,7 +163,13 @@ class TransparentVideoView: UIView {
       return
     }
     guard let url = source.url else {
-      sendError("Invalid video uri: \(source.uri ?? "")")
+      // Props are set in no particular order, onVideoError may not be set yet
+      DispatchQueue.main.async { [weak self] in
+        guard let strongSelf = self, strongSelf.loadToken == token else {
+          return
+        }
+        strongSelf.sendError("Invalid video uri: \(source.uri ?? "")")
+      }
       return
     }
 
@@ -362,6 +368,9 @@ class TransparentVideoView: UIView {
   /// Seeks to the given position. If the video is not ready yet, the seek is applied as soon as it is.
   /// Seeking a video that already played to its end resumes playback, unless it is paused.
   func seek(toSeconds seconds: Double) {
+    guard seconds.isFinite else {
+      return
+    }
     guard let player = player, isReady else {
       if src != nil {
         pendingSeek = seconds
@@ -375,6 +384,7 @@ class TransparentVideoView: UIView {
         self?.applyPlaybackState()
       }
     }
+    applyPlaybackState()
   }
 
   // MARK: - Events
@@ -384,10 +394,12 @@ class TransparentVideoView: UIView {
       player?.removeTimeObserver(observer)
       timeObserver = nil
     }
-    guard let player = player, progressUpdateInterval > 0 else {
+    // Anything under a millisecond (or not a number) is not a usable interval, and would make
+    // the player throw
+    guard let player = player, progressUpdateInterval.isFinite, progressUpdateInterval >= 1 else {
       return
     }
-    let interval = CMTime(seconds: progressUpdateInterval / 1000.0, preferredTimescale: 600)
+    let interval = CMTime(seconds: progressUpdateInterval / 1000.0, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
     timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
       self?.sendProgress(time: time)
     }
