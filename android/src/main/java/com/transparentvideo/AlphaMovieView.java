@@ -231,7 +231,13 @@ public class AlphaMovieView extends GLTextureView {
             Log.e(TAG, "Could not attach the video surface: " + e.getMessage(), e);
         }
         surface.release();
-        prepareIfReady();
+        if (state == PlayerState.INITIALIZED) {
+            prepareIfReady();
+        } else if (state == PlayerState.PAUSED || state == PlayerState.PREPARED) {
+            // The surface was created again (the view was detached and attached back). A player
+            // that is not playing does not draw on it by itself, seeking makes it draw a frame.
+            seekPlayer(mediaPlayer.getCurrentPosition());
+        }
     }
 
     // region Data source
@@ -262,7 +268,7 @@ public class AlphaMovieView extends GLTextureView {
         try {
             state = PlayerState.PREPARING;
             mediaPlayer.prepareAsync();
-        } catch (IllegalStateException e) {
+        } catch (Exception e) {
             fail("Could not prepare the video: " + e.getMessage(), 0, 0);
         }
     }
@@ -367,7 +373,8 @@ public class AlphaMovieView extends GLTextureView {
         applyVolume();
         updateVideoSize(mp.getVideoWidth(), mp.getVideoHeight());
 
-        if (pendingSeekMs != NOT_DEFINED) {
+        boolean hasSought = pendingSeekMs != NOT_DEFINED;
+        if (hasSought) {
             int target = pendingSeekMs;
             pendingSeekMs = NOT_DEFINED;
             seekPlayer(target);
@@ -377,6 +384,9 @@ public class AlphaMovieView extends GLTextureView {
         }
         if (shouldPlay()) {
             startPlayer();
+        } else if (!hasSought) {
+            // A prepared player draws nothing until it starts: seeking shows its first frame
+            seekPlayer(0);
         }
     }
 
@@ -489,9 +499,14 @@ public class AlphaMovieView extends GLTextureView {
     public void setLooping(boolean looping) {
         this.looping = looping;
         applyLooping();
-        if (looping && hasEnded && shouldPlay()) {
-            // The video already played to its end: enabling looping starts it over
-            startPlayer();
+        if (looping && hasEnded && state == PlayerState.COMPLETED) {
+            // The video already played to its end: enabling looping starts it over, right away
+            // or once it is no longer paused
+            hasEnded = false;
+            seekPlayer(0);
+            if (shouldPlay()) {
+                startPlayer();
+            }
         } else if (state == PlayerState.STARTED) {
             startTimers();
         }
@@ -733,7 +748,6 @@ public class AlphaMovieView extends GLTextureView {
 
     public void release() {
         stopTimers();
-        handler.removeCallbacksAndMessages(null);
         if (mediaPlayer != null && state != PlayerState.RELEASED) {
             mediaPlayer.release();
         }
