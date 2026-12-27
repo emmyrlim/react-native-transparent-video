@@ -1,34 +1,25 @@
 package com.transparentvideo;
 
-import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
-
-import android.content.Context;
-import android.os.Bundle;
-import android.util.Log;
-import android.view.Gravity;
-import android.widget.LinearLayout;
-
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.facebook.react.bridge.ReactApplicationContext;
+import com.facebook.react.bridge.ReadableArray;
+import com.facebook.react.bridge.ReadableMap;
 import com.facebook.react.uimanager.SimpleViewManager;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.annotations.ReactProp;
-import com.facebook.react.bridge.ReadableMap;
 
-import java.util.ArrayList;
-import java.util.Date;
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
-public class TransparentVideoViewManager extends SimpleViewManager<LinearLayout> {
+public class TransparentVideoViewManager extends SimpleViewManager<TransparentVideoView> {
 
   public static final String REACT_CLASS = "TransparentVideoView";
-  private static final String TAG = "TransparentVideoViewManager";
 
-  ReactApplicationContext reactContext;
+  private static final String COMMAND_SEEK = "seek";
 
   public TransparentVideoViewManager(ReactApplicationContext reactContext) {
-    this.reactContext = reactContext;
   }
 
   @Override
@@ -39,41 +30,78 @@ public class TransparentVideoViewManager extends SimpleViewManager<LinearLayout>
 
   @Override
   @NonNull
-  public LinearLayout createViewInstance(ThemedReactContext reactContext) {
-    LinearLayout view = new LinearLayout(this.reactContext);
-    return view;
+  public TransparentVideoView createViewInstance(@NonNull ThemedReactContext reactContext) {
+    return new TransparentVideoView(reactContext);
   }
 
   @Override
-  public void onDropViewInstance(@NonNull LinearLayout view) {
+  public void onDropViewInstance(@NonNull TransparentVideoView view) {
     super.onDropViewInstance(view);
-    AlphaMovieView alphaMovieView = (AlphaMovieView)view.getChildAt(0);
-    alphaMovieView.cleanup();
+    view.cleanup();
   }
 
   @ReactProp(name = "src")
-  public void setSrc(LinearLayout view, ReadableMap src) {
-    AlphaMovieView alphaMovieView = (AlphaMovieView)view.getChildAt(0);
-    if (alphaMovieView == null) {
-      alphaMovieView = new AlphaMovieView(reactContext, null);
-      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT);
-      lp.gravity = Gravity.CENTER;
-      alphaMovieView.setLayoutParams(lp);
-      alphaMovieView.setAutoPlayAfterResume(true);
-      view.addView(alphaMovieView);
-    }
-    alphaMovieView.setPacked(true);
-    String file = src.getString("uri").toLowerCase();
-    Log.d(TAG + " setSrc", "file: " + file);
+  public void setSrc(TransparentVideoView view, @Nullable ReadableMap src) {
+    view.setSource(src);
+  }
 
-    try {
-      Integer rawResourceId = Utils.getRawResourceId(reactContext, file);
-      Log.d(TAG + " setSrc", "ResourceID: " + rawResourceId);
+  @ReactProp(name = "loop", defaultBoolean = true)
+  public void setLoop(TransparentVideoView view, boolean loop) {
+    view.getMovieView().setLooping(loop);
+  }
 
-      alphaMovieView.setVideoFromResourceId(reactContext, rawResourceId);
-    } catch (RuntimeException e) {
-      Log.e(TAG + " setSrc", e.getMessage(), e);
-      alphaMovieView.setVideoByUrl(file);
+  @ReactProp(name = "paused", defaultBoolean = false)
+  public void setPaused(TransparentVideoView view, boolean paused) {
+    view.getMovieView().setPaused(paused);
+  }
+
+  @ReactProp(name = "muted", defaultBoolean = false)
+  public void setMuted(TransparentVideoView view, boolean muted) {
+    view.getMovieView().setMuted(muted);
+  }
+
+  @ReactProp(name = "volume", defaultFloat = 1f)
+  public void setVolume(TransparentVideoView view, float volume) {
+    view.getMovieView().setVolume(volume);
+  }
+
+  @ReactProp(name = "rate", defaultFloat = 1f)
+  public void setRate(TransparentVideoView view, float rate) {
+    view.getMovieView().setRate(rate);
+  }
+
+  @ReactProp(name = "resizeMode")
+  public void setResizeMode(TransparentVideoView view, @Nullable String resizeMode) {
+    view.setResizeMode(resizeMode);
+  }
+
+  @ReactProp(name = "progressUpdateInterval", defaultFloat = 250f)
+  public void setProgressUpdateInterval(TransparentVideoView view, float intervalMs) {
+    view.getMovieView().setProgressUpdateInterval(Math.round(intervalMs));
+  }
+
+  @Override
+  public void receiveCommand(
+      @NonNull TransparentVideoView view, String commandId, @Nullable ReadableArray args) {
+    if (COMMAND_SEEK.equals(commandId) && args != null && args.size() > 0) {
+      view.seekTo(args.getDouble(0));
     }
+  }
+
+  @Nullable
+  @Override
+  public Map<String, Object> getExportedCustomDirectEventTypeConstants() {
+    Map<String, Object> events = new HashMap<>();
+    events.put(TransparentVideoEvent.LOAD, registrationName("onVideoLoad"));
+    events.put(TransparentVideoEvent.PROGRESS, registrationName("onVideoProgress"));
+    events.put(TransparentVideoEvent.END, registrationName("onVideoEnd"));
+    events.put(TransparentVideoEvent.ERROR, registrationName("onVideoError"));
+    return events;
+  }
+
+  private static Map<String, Object> registrationName(String name) {
+    Map<String, Object> map = new HashMap<>();
+    map.put("registrationName", name);
+    return map;
   }
 }
