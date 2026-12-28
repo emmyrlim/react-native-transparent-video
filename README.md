@@ -119,6 +119,7 @@ function App() {
 
 - A video that reached its end (with `loop` disabled) stays on its last frame. To play it again, call `seek(0)` or enable `loop`.
 - On Android, videos are paused while the app is in the background and resume when it comes back to the foreground.
+- On Android 7.1 and older, videos can only be sought to a key frame, the closest one before the given position. This also applies to the last frame of a video that ended, when its view is detached and attached back. Encode videos with frequent key frames if this matters.
 
 ## Contributing
 
