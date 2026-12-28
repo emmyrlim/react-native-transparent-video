@@ -9,5 +9,6 @@
 import AVFoundation
 
 extension AVAsset {
+    /// The size of the first video track, as encoded. The `tracks` of the asset must be loaded.
     var videoSize: CGSize { tracks(withMediaType: .video).first?.naturalSize ?? .zero }
 }

@@ -5,39 +5,49 @@
 //  Created by Brian Sztamfater on 03/05/2023.
 //
 
+import Foundation
+
 struct VideoSource {
     let type: String?
     let uri: String?
-    let isNetwork: Bool
-    let isAsset: Bool
-    let shouldCache: Bool
-    let requestHeaders: Dictionary<String,Any>?
-    let startTime: Int64?
-    let endTime: Int64?
-    
-    let json: NSDictionary?
-    
-    init(_ json: NSDictionary!) {
-        guard json != nil else {
-            self.json = nil
+    let requestHeaders: [String: String]
+
+    init(_ json: NSDictionary?) {
+        guard let json = json else {
             self.type = nil
             self.uri = nil
-            self.isNetwork = false
-            self.isAsset = false
-            self.shouldCache = false
-            self.requestHeaders = nil
-            self.startTime = nil
-            self.endTime = nil
+            self.requestHeaders = [:]
             return
         }
-        self.json = json
         self.type = json["type"] as? String
-        self.uri = json["uri"] as? String
-        self.isNetwork = json["isNetwork"] as? Bool ?? false
-        self.isAsset = json["isAsset"] as? Bool ?? false
-        self.shouldCache = json["shouldCache"] as? Bool ?? false
-        self.requestHeaders = json["requestHeaders"] as? Dictionary<String,Any>
-        self.startTime = json["startTime"] as? Int64
-        self.endTime = json["endTime"] as? Int64
+        if let uri = json["uri"] as? String, !uri.isEmpty {
+            self.uri = uri
+        } else {
+            self.uri = nil
+        }
+        var headers: [String: String] = [:]
+        if let rawHeaders = json["headers"] as? [String: Any] {
+            for (name, value) in rawHeaders {
+                if let value = value as? String {
+                    headers[name] = value
+                }
+            }
+        }
+        self.requestHeaders = headers
+    }
+
+    /// The url of the video, or `nil` if the source has no (valid) uri.
+    var url: URL? {
+        guard let uri = uri else {
+            return nil
+        }
+        if let url = URL(string: uri) {
+            return url
+        }
+        // The uri may contain characters that are not allowed in an url, such as spaces
+        if let encoded = uri.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) {
+            return URL(string: encoded)
+        }
+        return nil
     }
 }

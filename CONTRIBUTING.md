@@ -58,6 +58,18 @@ To edit the Objective-C or Swift files, open `example/ios/TransparentVideoExampl
 To edit the Java or Kotlin files, open `example/android` in Android studio and find the source files at `react-native-transparent-video` under `Android`.
 
 
+The end-to-end tests play videos in a release build of the example app, on an Android emulator or an iOS simulator, and check the pixels that end up on the screen. They run on each pull request. To run them on the emulator or the simulator that is started, from the `example` directory:
+
+```sh
+# Android
+(cd android && ENTRY_FILE=e2e/index.js ./gradlew :app:assembleRelease) && ./e2e/run-android.sh
+
+# iOS
+(cd ios && pod install) && ./e2e/build-ios.sh && ./e2e/run-ios.sh
+```
+
+The screenshots are written to `example/e2e-output`.
+
 ### Commit message convention
 
 We follow the [conventional commits specification](https://www.conventionalcommits.org/en) for our commit messages:
@@ -97,6 +109,7 @@ The `package.json` file contains various scripts for common tasks:
 - `yarn typecheck`: type-check files with TypeScript.
 - `yarn lint`: lint files with ESLint.
 - `yarn test`: run unit tests with Jest.
+- `yarn typecheck:ios`: type-check the iOS sources, on macOS with Xcode.
 - `yarn example start`: start the Metro server for the example app.
 - `yarn example android`: run the example app on Android.
 - `yarn example ios`: run the example app on iOS.

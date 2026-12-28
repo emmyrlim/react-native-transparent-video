@@ -3,6 +3,26 @@ require_relative '../node_modules/@react-native-community/cli-platform-ios/nativ
 
 platform :ios, '11.0'
 
+# React Native 0.67 cannot be built with recent versions of Xcode as it is
+def patch_react_native(file, from, to)
+  path = File.join(__dir__, '../node_modules/react-native', file)
+  source = File.read(path)
+  File.write(path, source.gsub(from, to)) if source.include?(from)
+end
+
+# The server Boost was downloaded from was shut down
+patch_react_native(
+  'third-party-podspecs/boost.podspec',
+  'https://boostorg.jfrog.io/artifactory/main/release/',
+  'https://archives.boost.io/release/'
+)
+# Reported as an error since Xcode 14.3
+patch_react_native(
+  'ReactCommon/yoga/yoga/Yoga.cpp',
+  "node->getLayout().hadOverflow() |\n",
+  "node->getLayout().hadOverflow() ||\n"
+)
+
 target 'TransparentVideoExample' do
   config = use_native_modules!
 
@@ -26,5 +46,16 @@ target 'TransparentVideoExample' do
   post_install do |installer|
     react_native_post_install(installer)
     __apply_Xcode_12_5_M1_post_install_workaround(installer)
+
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |config|
+        # The oldest version that recent versions of Xcode support
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '12.0'
+        # Boost 1.76 uses std::unary_function, which Xcode 15 removed
+        definitions = Array(config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] || '$(inherited)')
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] =
+          definitions + ['_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION=1']
+      end
+    end
   end
 end

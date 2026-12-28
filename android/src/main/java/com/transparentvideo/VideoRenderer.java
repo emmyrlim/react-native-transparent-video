@@ -34,6 +34,10 @@ import javax.microedition.khronos.opengles.GL10;
 class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAvailableListener {
     private static String TAG = "VideoRender";
 
+    static final int RESIZE_MODE_CONTAIN = 0;
+    static final int RESIZE_MODE_COVER = 1;
+    static final int RESIZE_MODE_STRETCH = 2;
+
     private static final int COLOR_MAX_VALUE = 255;
 
     private static final int FLOAT_SIZE_BYTES = 4;
@@ -96,6 +100,14 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
 
     private float[] mVPMatrix = new float[16];
     private float[] sTMatrix = new float[16];
+    private final float[] scale = new float[2];
+
+    // Written from the main thread, read from the GL thread
+    private volatile int resizeMode = RESIZE_MODE_CONTAIN;
+    private volatile int videoWidth;
+    private volatile int videoHeight;
+    private volatile int surfaceWidth;
+    private volatile int surfaceHeight;
 
     private int program;
     private int textureID;
@@ -106,6 +118,10 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
 
     private SurfaceTexture surface;
     private boolean updateSurface = false;
+    // Whether the frames that are received belong to the current video, and whether there is one
+    // to draw. Both are guarded by this object's lock.
+    private boolean acceptsFrames = false;
+    private boolean hasFrame = false;
     private boolean updateShader = false;
 
     private static int GL_TEXTURE_EXTERNAL_OES = 0x8D65;
@@ -135,6 +151,7 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
 
     @Override
     public void onDrawFrame(GL10 glUnused) {
+        boolean shouldDraw;
         synchronized (this) {
             if (updateSurface) {
                 surface.updateTexImage();
@@ -145,12 +162,21 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
                 initializeShader();
                 updateShader = false;
             }
+            shouldDraw = hasFrame;
         }
-        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT | GLES20.GL_COLOR_BUFFER_BIT);
-
-        GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT | GLES20.GL_COLOR_BUFFER_BIT);
+        if (!shouldDraw) {
+            // The texture is empty or holds a frame of a video that was unloaded
+            return;
+        }
+
+        // The view is composited as premultiplied alpha: colours are multiplied by the alpha of
+        // the video, but the alpha itself must be written as is. Using the same factors for both
+        // would square it, making semi-transparent areas more transparent than they should be.
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFuncSeparate(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
 
         GLES20.glUseProgram(program);
         checkGlError("glUseProgram");
@@ -172,7 +198,10 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
         GLES20.glEnableVertexAttribArray(aTextureHandle);
         checkGlError("glEnableVertexAttribArray aTextureHandle");
 
+        // The view always fills its container: the video is fitted into it by scaling the quad
+        computeScale(resizeMode, surfaceWidth, surfaceHeight, videoWidth, videoHeight, scale);
         Matrix.setIdentityM(mVPMatrix, 0);
+        Matrix.scaleM(mVPMatrix, 0, scale[0], scale[1], 1f);
         GLES20.glUniformMatrix4fv(uMVPMatrixHandle, 1, false, mVPMatrix, 0);
         GLES20.glUniformMatrix4fv(uSTMatrixHandle, 1, false, sTMatrix, 0);
 
@@ -191,6 +220,33 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
     @Override
     public void onSurfaceChanged(GL10 glUnused, int width, int height) {
         GLES20.glViewport(0, 0, width, height);
+        surfaceWidth = width;
+        surfaceHeight = height;
+    }
+
+    /**
+     * Computes how much the full-surface quad has to be scaled on each axis for a video of the
+     * given size to be fitted into a surface of the given size. Values above 1 mean the video
+     * overflows the surface on that axis and is cropped, values below 1 mean it is letterboxed.
+     */
+    static void computeScale(int resizeMode, int surfaceWidth, int surfaceHeight,
+                             int videoWidth, int videoHeight, float[] outScale) {
+        outScale[0] = 1f;
+        outScale[1] = 1f;
+        if (resizeMode == RESIZE_MODE_STRETCH || surfaceWidth <= 0 || surfaceHeight <= 0
+                || videoWidth <= 0 || videoHeight <= 0) {
+            return;
+        }
+        float surfaceAspect = (float) surfaceWidth / surfaceHeight;
+        float videoAspect = (float) videoWidth / videoHeight;
+        boolean videoIsWider = videoAspect > surfaceAspect;
+        // "contain" shrinks the axis on which the video would overflow,
+        // "cover" grows the axis on which the video would leave empty space.
+        if (videoIsWider == (resizeMode == RESIZE_MODE_CONTAIN)) {
+            outScale[1] = surfaceAspect / videoAspect;
+        } else {
+            outScale[0] = videoAspect / surfaceAspect;
+        }
     }
 
     @Override
@@ -244,19 +300,47 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
         GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER,
                 GLES20.GL_LINEAR);
 
-        surface = new SurfaceTexture(textureID);
-        surface.setOnFrameAvailableListener(this);
-
-        Surface surface = new Surface(this.surface);
-        onSurfacePrepareListener.surfacePrepared(surface);
-
+        SurfaceTexture surfaceTexture = new SurfaceTexture(textureID);
         synchronized (this) {
+            // Done before the surface is handed over, not to miss a frame that is drawn right away
+            surface = surfaceTexture;
             updateSurface = false;
+            hasFrame = false;
         }
+        surfaceTexture.setOnFrameAvailableListener(this);
+        onSurfacePrepareListener.surfacePrepared(new Surface(surfaceTexture));
     }
 
     synchronized public void onFrameAvailable(SurfaceTexture surface) {
+        if (surface != this.surface) {
+            return;
+        }
         updateSurface = true;
+        if (acceptsFrames) {
+            hasFrame = true;
+        }
+    }
+
+    /**
+     * Must be called when a video is loaded, before it draws anything.
+     */
+    synchronized void onVideoLoaded() {
+        acceptsFrames = true;
+    }
+
+    /**
+     * Clears the view until another video is loaded. Frames of the previous video that are still
+     * on their way are ignored.
+     */
+    synchronized void clearVideo() {
+        acceptsFrames = false;
+        hasFrame = false;
+        videoWidth = 0;
+        videoHeight = 0;
+    }
+
+    synchronized boolean hasFrame() {
+        return hasFrame;
     }
 
     synchronized public void refreshShader() {
@@ -322,6 +406,26 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
 
     void setPacked(boolean isPacked) {
         this.isPacked = isPacked;
+    }
+
+    void setResizeMode(int resizeMode) {
+        this.resizeMode = resizeMode;
+    }
+
+    /**
+     * Sets the size of the video as it is displayed (i.e. without the alpha mask of packed videos).
+     */
+    void setVideoSize(int width, int height) {
+        this.videoWidth = width;
+        this.videoHeight = height;
+    }
+
+    int getVideoWidth() {
+        return videoWidth;
+    }
+
+    int getVideoHeight() {
+        return videoHeight;
     }
 
     void setAccuracy(double accuracy) {
