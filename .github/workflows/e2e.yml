@@ -67,9 +67,10 @@ jobs:
             # `yes` accepts the licenses
             yes | "$sdkmanager" --install emulator platform-tools \
               "platforms;android-${{ matrix.api-level }}" "$image" | tail -3
-            if [ -f "$ANDROID_HOME/emulator/lib/hardware-properties.ini" ] &&
+            if [ -x "$ANDROID_HOME/emulator/emulator" ] &&
+              [ -x "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" ] &&
+              [ -f "$ANDROID_HOME/emulator/lib/hardware-properties.ini" ] &&
               [ -f "$ANDROID_HOME/${image//;//}/system.img" ]; then
-              "$ANDROID_HOME/emulator/emulator" -version | head -1
               exit 0
             fi
             echo "The emulator is incomplete after attempt $attempt:"
