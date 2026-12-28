@@ -45,9 +45,13 @@ describe('convert-transparent-video', () => {
     const fps = (base, average) =>
       chooseFps({ r_frame_rate: base, avg_frame_rate: average });
 
-    expect(fps('10/1', '10/1')).toBe(10);
+    expect(fps('25/1', '25/1')).toBe(25);
+    // Frames are repeated to have at least 20 per second
+    expect(fps('10/1', '10/1')).toBe(20);
+    expect(fps('15/1', '15/1')).toBe(30);
+    expect(fps('1/1', '1/1')).toBe(20);
     // Its last frame lasts longer
-    expect(fps('10/1', '100/19')).toBe(10);
+    expect(fps('10/1', '100/19')).toBe(20);
     expect(fps('50/1', '50/1')).toBe(50);
     expect(fps('100/1', '100/1')).toBe(60);
     // Frames of 30 and 70 milliseconds

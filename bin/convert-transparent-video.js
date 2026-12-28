@@ -17,7 +17,8 @@ The output has the name of the input by default. Sound is left out.
 
 Options:
   --width <pixels>    Width of the video, that of the input by default. The height follows.
-  --fps <number>      Frames per second, those of the input by default (30 for a series).
+  --fps <number>      Frames per second. Those of the input by default, or 30 for a series,
+                      repeated as many times as needed to have at least 20.
   --quality <0-51>    Lower is better and heavier, 23 by default.
   --force             Replace the output if it exists.
   --help              Show this message.
@@ -27,6 +28,9 @@ Requires ffmpeg: https://ffmpeg.org/download.html`;
 const DEFAULT_QUALITY = 23;
 const DEFAULT_FPS = 30;
 const MAX_FPS = 60;
+// Android does not wait for the duration of the last frame before it loops or ends, which would
+// be noticeable with less. Repeated frames take next to no space.
+const MIN_FPS = 20;
 // What the video decoders of most phones can take, on either side
 const SAFE_SIZE = 1920;
 
@@ -103,7 +107,8 @@ function chooseFps({ r_frame_rate: base, avg_frame_rate: average }) {
     return DEFAULT_FPS;
   }
   const isConstant = Math.abs(toNumber(average) - fps) < 0.01;
-  return Math.min(fps, isConstant ? MAX_FPS : DEFAULT_FPS);
+  const repeats = Math.ceil(MIN_FPS / fps);
+  return Math.min(fps * repeats, isConstant ? MAX_FPS : DEFAULT_FPS);
 }
 
 /** Videos can only have even sizes, and so must each half have */
@@ -197,7 +202,8 @@ function convert({ input, output, width, fps, quality, force }) {
   }
 
   const size = chooseSize(stream, width);
-  const chosenFps = fps || chooseFps(stream);
+  // For a series, the frame rate that was asked for is the one of the input
+  const chosenFps = fps && !isSeries(input) ? fps : chooseFps(stream);
   if (size.width > SAFE_SIZE || size.height * 2 > SAFE_SIZE) {
     const scale = SAFE_SIZE / Math.max(size.width, size.height * 2);
     const safeWidth = Math.floor((size.width * scale) / 2) * 2;

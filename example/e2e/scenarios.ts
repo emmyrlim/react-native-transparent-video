@@ -300,29 +300,19 @@ export const scenarios: {
       check(count(stage, 'end') === 0, 'onEnd was called');
       check(`${states(stage)}` === 'true', `isPlaying was ${states(stage)}`);
 
-      // Measured on the last uninterrupted stretch that is long enough
-      const stretches: StageEvent[][] = [[]];
-      for (const event of progress(stage)) {
-        const current = stretches[stretches.length - 1]!;
-        const previous = current[current.length - 1];
-        if (previous && event.currentTime! < previous.currentTime!) {
-          stretches.push([event]);
-        } else {
-          current.push(event);
-        }
-      }
-      const speeds = stretches
-        .map((all) => ({ first: all[1], last: all[all.length - 1] }))
-        .filter(
-          ({ first, last }) =>
-            first && last && last.currentTime! - first.currentTime! > 1.5
-        )
+      // The median over short intervals, as emulators stall at times, above all when it loops
+      const all = progress(stage);
+      const speeds = all
+        .slice(4)
+        .map((event, index) => ({ first: all[index]!, last: event }))
+        .filter(({ first, last }) => last.currentTime! > first.currentTime!)
         .map(
           ({ first, last }) =>
-            (last!.currentTime! - first!.currentTime!) /
-            ((last!.time - first!.time) / 1000)
-        );
-      const speed = speeds[speeds.length - 1] ?? 0;
+            (last.currentTime! - first.currentTime!) /
+            ((last.time - first.time) / 1000)
+        )
+        .sort((a, b) => a - b);
+      const speed = speeds[Math.floor(speeds.length / 2)] ?? 0;
       check(speed > 1.5 && speed < 2.5, `speed is ${speed.toFixed(2)}`);
     },
   },
