@@ -58,6 +58,20 @@ jobs:
       - name: Use the version of Java the Android SDK tools need
         run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
 
+      - name: Install the emulator
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          for attempt in 1 2 3; do
+            # `yes` accepts the licenses
+            yes | "$sdkmanager" --install emulator platform-tools \
+              "platforms;android-${{ matrix.api-level }}" \
+              "system-images;android-${{ matrix.api-level }};default;x86_64" >/dev/null && exit 0
+            echo "The download failed, attempt $attempt"
+            sleep 10
+          done
+          exit 1
+        shell: bash {0}
+
       - name: Run the tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
