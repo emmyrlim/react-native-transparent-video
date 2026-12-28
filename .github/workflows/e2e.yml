@@ -101,11 +101,12 @@ jobs:
         with:
           node-version-file: .nvmrc
 
+      # A version whose simulator is installed, which is not the case of all of them
       - name: Select Xcode
         run: |
           ls -d /Applications/Xcode*.app
-          if [ -d /Applications/Xcode_16.2.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app
+          if [ -d /Applications/Xcode_16.4.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app
           fi
           xcodebuild -version
           xcrun simctl list runtimes
