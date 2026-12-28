@@ -32,6 +32,8 @@ const devices = {
       run('adb', 'shell', 'am', 'start', '-n', `${ANDROID_APP}/.MainActivity`),
     leave: () => run('adb', 'shell', 'input', 'keyevent', 'KEYCODE_HOME'),
     screenshot: () => run('adb', 'exec-out', 'screencap', '-p'),
+    // Tells which scenario the messages of the device's log are about
+    log: (message) => run('adb', 'shell', `log -t E2E '${message}'`),
   },
   ios: {
     launch: () => run('xcrun', 'simctl', 'launch', 'booted', IOS_APP),
@@ -128,6 +130,40 @@ async function checkPixels(request) {
     : { ok: false, message: `${request.name}: ${problems.join('; ')}` };
 }
 
+/** Checks that the layers of the example app are displayed, and that they move */
+async function checkExample() {
+  const first = device.screenshot();
+  save('example app', first);
+  await sleep(1000);
+  const second = device.screenshot();
+  save('example app, later', second);
+  const a = PNG.sync.read(first);
+  const b = PNG.sync.read(second);
+  let total = 0;
+  let covered = 0;
+  let changed = 0;
+  // Leaves out the status bar, and the controls at the bottom
+  for (let y = Math.round(a.height * 0.1); y < a.height * 0.7; y += 4) {
+    for (let x = 0; x < a.width; x += 4) {
+      const o = (y * a.width + x) * 4;
+      const differs = (values, reference) =>
+        [0, 1, 2].some((c) => Math.abs(values[o + c] - reference(c)) > 16);
+      const darkBlue = [0, 0, 139];
+      total++;
+      covered += differs(a.data, (c) => darkBlue[c]) ? 1 : 0;
+      changed += differs(a.data, (c) => b.data[o + c]) ? 1 : 0;
+    }
+  }
+  const summary =
+    `videos cover ${Math.round((covered / total) * 100)}% of the screen, ` +
+    `${Math.round((changed / total) * 100)}% changed in a second`;
+  console.log(`      ${summary}`);
+  return {
+    ok: covered / total > 0.05 && changed / total > 0.005,
+    message: summary,
+  };
+}
+
 let expected = [];
 const results = [];
 let headers = [];
@@ -171,7 +207,7 @@ const handlers = {
     }
     expected = scenarios;
   },
-  '/scenario': () => {},
+  '/scenario': ({ name }) => device.log?.(name),
   '/result': (result) => {
     results.push(result);
     console.log(`${result.error ? 'FAIL' : 'pass'}  ${result.name}`);
@@ -181,7 +217,7 @@ const handlers = {
     }
   },
   '/pixels': checkPixels,
-  '/screenshot': ({ name }) => save(name, device.screenshot()),
+  '/example': checkExample,
   '/background': () => {
     // Once the response is sent
     setTimeout(async () => {
@@ -197,6 +233,9 @@ const handlers = {
 
 const server = http.createServer((request, response) => {
   if (request.method === 'GET' || request.method === 'HEAD') {
+    console.log(
+      `      ${request.method} ${request.url} ${request.headers.range || ''}`
+    );
     if (request.url !== '/Pattern.mp4') {
       response.writeHead(404).end();
       return;

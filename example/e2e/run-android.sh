@@ -17,5 +17,6 @@ STATUS=$?
 
 kill $LOGCAT
 echo "--- Log of the app"
-grep -E "AndroidRuntime|FATAL|DEBUG  |ReactNativeJS|AlphaMovieView|TransparentVideo|VideoRender|GLThread|MediaPlayer" e2e-output/device.log | tail -${LOG_LINES:-80} | cut -c1-300
+grep -E "AndroidRuntime|FATAL|F/DEBUG|ReactNativeJS|E2E|AlphaMovieView|VideoRender|E/MediaPlayer|OMX|ACodec|CCodec|MediaCodec" e2e-output/device.log |
+  grep -v "MediaPlayerService" | tail -${LOG_LINES:-400} | cut -c1-240
 exit $STATUS

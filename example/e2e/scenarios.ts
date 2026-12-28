@@ -1,12 +1,14 @@
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { TransparentVideoProps } from 'react-native-transparent-video';
 
 const SERVER = 'http://localhost:8099';
 
 // 3 seconds, 240x160, no sound. Red, then green, then blue, for a second each, with a dark band in
 // the bottom quarter. The left third is opaque, the middle one half transparent, the right one
-// transparent.
+// transparent. It has a key frame at the start of each colour.
 const pattern = require('./videos/pattern.mp4');
+// The same, but its first frame is its only key frame
+const patternWithOneKeyFrame = require('./videos/one-key-frame.mp4');
 // 2 seconds, 160x160, opaque magenta. Its sound track is longer than its picture.
 const magenta = require('./videos/magenta.mp4');
 
@@ -104,6 +106,23 @@ const nothing: Point[] = [40, 120, 200].map((x) => ({
   is: 'background',
 }));
 
+/** Mounts the pattern video, for each scenario not to depend on the previous one */
+async function open(stage: Stage, props: Partial<TransparentVideoProps> = {}) {
+  stage.mount({ source: pattern, ...props });
+  await loaded(stage);
+}
+
+async function openEnded(stage: Stage) {
+  await open(stage, { loop: false, rate: 2 });
+  await until('onEnd', () => count(stage, 'end') === 1);
+  stage.update({ rate: 1 });
+}
+
+async function openPausedAt(stage: Stage, seconds: number) {
+  await open(stage, { paused: true });
+  stage.seek(seconds);
+}
+
 async function detachAndAttach(stage: Stage) {
   stage.scrollAway();
   await sleep(800);
@@ -133,8 +152,7 @@ export const scenarios: {
   {
     name: 'shows the first frame of a video that is loaded paused',
     test: async (stage) => {
-      stage.mount({ source: pattern, paused: true });
-      await loaded(stage);
+      await open(stage, { paused: true });
       const { duration, naturalSize } = stage.events.find(
         (event) => event.type === 'load'
       )!;
@@ -148,10 +166,9 @@ export const scenarios: {
     },
   },
   {
-    name: 'plays at normal speed',
+    name: 'plays at normal speed, then pauses',
     test: async (stage) => {
-      clear(stage);
-      stage.update({ paused: false });
+      await open(stage);
       await until('progress', () => position(stage) > 2);
       const all = progress(stage).filter((event) => event.currentTime! > 0.3);
       const first = all[0]!;
@@ -160,11 +177,7 @@ export const scenarios: {
         (last.currentTime! - first.currentTime!) /
         ((last.time - first.time) / 1000);
       check(speed > 0.7 && speed < 1.3, `speed is ${speed.toFixed(2)}`);
-    },
-  },
-  {
-    name: 'pauses',
-    test: async (stage) => {
+
       stage.update({ paused: true });
       await sleep(500);
       const before = position(stage);
@@ -178,9 +191,9 @@ export const scenarios: {
     },
   },
   {
-    name: 'seeks while paused, between key frames',
+    name: 'seeks while paused',
     test: async (stage) => {
-      stage.seek(1.5);
+      await openPausedAt(stage, 1.5);
       await stage.checkPixels('seek to 1.5', patternIn('green'));
       stage.seek(2.5);
       await stage.checkPixels('seek to 2.5', patternIn('blue'));
@@ -189,10 +202,21 @@ export const scenarios: {
     },
   },
   {
+    name: 'seeks between key frames, where the platform can',
+    test: async (stage) => {
+      await open(stage, { source: patternWithOneKeyFrame, paused: true });
+      stage.seek(1.5);
+      const isExact = Platform.OS === 'ios' || Platform.Version >= 26;
+      await stage.checkPixels(
+        'between key frames',
+        patternIn(isExact ? 'green' : 'red')
+      );
+    },
+  },
+  {
     name: 'loops without ending, at double speed',
     test: async (stage) => {
-      clear(stage);
-      stage.update({ paused: false, rate: 2 });
+      await open(stage, { rate: 2 });
       const wraps = () =>
         progress(stage).filter(
           (event, index, all) =>
@@ -225,15 +249,12 @@ export const scenarios: {
         );
       const speed = speeds[speeds.length - 1] ?? 0;
       check(speed > 1.5 && speed < 2.5, `speed is ${speed.toFixed(2)}`);
-      stage.update({ rate: 1 });
     },
   },
   {
     name: 'ends once and stays on its last frame',
     test: async (stage) => {
-      clear(stage);
-      stage.update({ loop: false });
-      await until('onEnd', () => count(stage, 'end') > 0);
+      await openEnded(stage);
       await stage.checkPixels('ended', patternIn('blue'));
       await sleep(1000);
       check(count(stage, 'end') === 1, `onEnd: ${count(stage, 'end')} times`);
@@ -242,6 +263,7 @@ export const scenarios: {
   {
     name: 'shows its last frame again when it is attached back',
     test: async (stage) => {
+      await openEnded(stage);
       clear(stage);
       await detachAndAttach(stage);
       await stage.checkPixels('ended, attached back', patternIn('blue'));
@@ -252,6 +274,7 @@ export const scenarios: {
   {
     name: 'starts over when it is sought after it ended',
     test: async (stage) => {
+      await openEnded(stage);
       clear(stage);
       stage.seek(0);
       await until('progress', () =>
@@ -265,35 +288,36 @@ export const scenarios: {
   {
     name: 'shows its current frame again when it is attached back paused',
     test: async (stage) => {
-      stage.update({ paused: true });
-      stage.seek(1.5);
+      await openPausedAt(stage, 1.5);
       await stage.checkPixels('paused', patternIn('green'));
       await detachAndAttach(stage);
       await stage.checkPixels('paused, attached back', patternIn('green'));
+
+      clear(stage);
+      stage.update({ paused: false });
+      await until('progress', () => position(stage) > 0);
+      // From the key frame before it, on old versions of Android
+      const first = progress(stage)[0]!.currentTime!;
+      check(first > 0.9, `it resumed from ${first}`);
     },
   },
   {
-    name: 'resumes from there, then starts over when loop is enabled',
+    name: 'starts over when loop is enabled after it ended',
     test: async (stage) => {
-      clear(stage);
-      stage.update({ paused: false });
-      await until('onEnd', () => count(stage, 'end') === 1);
-      const first = progress(stage)[0]!.currentTime!;
-      check(first > 1.3, `it resumed from ${first}`);
-
+      await openEnded(stage);
       clear(stage);
       stage.update({ loop: true });
       await until('progress', () =>
-        progress(stage).some(({ currentTime }) => currentTime! < 1)
+        progress(stage).some(
+          ({ currentTime }) => currentTime! > 0.2 && currentTime! < 1.5
+        )
       );
     },
   },
   {
     name: 'starts over when loop is enabled while paused, once resumed',
     test: async (stage) => {
-      clear(stage);
-      stage.update({ loop: false });
-      await until('onEnd', () => count(stage, 'end') === 1);
+      await openEnded(stage);
       stage.update({ paused: true });
       await sleep(200);
       stage.update({ loop: true });
@@ -310,6 +334,7 @@ export const scenarios: {
   {
     name: 'keeps playing after it is detached and attached back',
     test: async (stage) => {
+      await open(stage);
       await detachAndAttach(stage);
       clear(stage);
       await until('progress', () => progress(stage).length > 5);
@@ -321,13 +346,15 @@ export const scenarios: {
   {
     name: 'comes back from the background paused',
     test: async (stage) => {
+      await openPausedAt(stage, 1.5);
+      await stage.checkPixels('before the background', patternIn('green'));
       await sendToBackground();
       clear(stage);
       await stage.checkPixels('back, paused', patternIn('green'));
+      await sleep(500);
+      const times = progress(stage).map(({ currentTime }) => currentTime!);
       check(
-        progress(stage).every(
-          ({ currentTime }) => Math.abs(currentTime! - 1.5) < 0.1
-        ),
+        times.length === 0 || Math.max(...times) - Math.min(...times) < 0.1,
         `it plays, at ${position(stage)}`
       );
     },
@@ -335,7 +362,7 @@ export const scenarios: {
   {
     name: 'comes back from the background playing',
     test: async (stage) => {
-      stage.update({ paused: false });
+      await open(stage);
       await sleep(500);
       await sendToBackground();
       clear(stage);
@@ -348,6 +375,8 @@ export const scenarios: {
   {
     name: 'clears the view when its source is removed',
     test: async (stage) => {
+      await open(stage, { paused: true });
+      await stage.checkPixels('before it is removed', patternIn('red'));
       stage.update({ source: undefined });
       await stage.checkPixels('no source', nothing);
     },
@@ -355,6 +384,7 @@ export const scenarios: {
   {
     name: 'loads another source, of another size, with sound',
     test: async (stage) => {
+      await open(stage, { paused: true });
       clear(stage);
       stage.update({ source: magenta, loop: false, muted: true });
       await loaded(stage);
@@ -384,11 +414,13 @@ export const scenarios: {
   {
     name: 'reports a video that does not exist, then recovers',
     test: async (stage) => {
-      clear(stage);
-      stage.update({ source: { uri: `${SERVER}/missing.mp4` }, loop: true });
-      await until('onError', () => count(stage, 'error') > 0, 30000);
+      stage.mount({ source: { uri: `${SERVER}/missing.mp4` } });
+      // Old versions of Android try again several times
+      await until('onError', () => count(stage, 'error') > 0, 90000);
       const { error } = stage.events.find((event) => event.type === 'error')!;
       check(!!error, 'the error has no description');
+      await sleep(1000);
+      check(count(stage, 'error') === 1, 'onError was called several times');
       check(count(stage, 'load') === 0, 'onLoad was called');
 
       clear(stage);
@@ -470,9 +502,8 @@ export const scenarios: {
     test: async (stage) => {
       stage.showExample();
       await sleep(4000);
-      await post('/screenshot', { name: 'example app' });
-      await sleep(2000);
-      await post('/screenshot', { name: 'example app, 2 seconds later' });
+      const result = await post('/example', {});
+      check(result.ok, result.message);
     },
   },
 ];
