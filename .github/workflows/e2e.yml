@@ -59,14 +59,22 @@ jobs:
         run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
 
       - name: Install the emulator
+        # Downloads fail at times, and are not always reported as failed
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          for attempt in 1 2 3; do
+          image="system-images;android-${{ matrix.api-level }};default;x86_64"
+          for attempt in 1 2 3 4; do
             # `yes` accepts the licenses
             yes | "$sdkmanager" --install emulator platform-tools \
-              "platforms;android-${{ matrix.api-level }}" \
-              "system-images;android-${{ matrix.api-level }};default;x86_64" >/dev/null && exit 0
-            echo "The download failed, attempt $attempt"
+              "platforms;android-${{ matrix.api-level }}" "$image" | tail -3
+            if [ -f "$ANDROID_HOME/emulator/lib/hardware-properties.ini" ] &&
+              [ -f "$ANDROID_HOME/${image//;//}/system.img" ]; then
+              "$ANDROID_HOME/emulator/emulator" -version | head -1
+              exit 0
+            fi
+            echo "The emulator is incomplete after attempt $attempt:"
+            ls "$ANDROID_HOME/emulator" "$ANDROID_HOME/${image//;//}"
+            rm -rf "$ANDROID_HOME/emulator" "$ANDROID_HOME/${image//;//}"
             sleep 10
           done
           exit 1
