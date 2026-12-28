@@ -147,7 +147,10 @@ async function checkPixels(request) {
     : { ok: false, message: `${request.name}: ${problems.join('; ')}` };
 }
 
-/** Checks that the layers of the example app are displayed, and that they move */
+/**
+ * Checks that the layers of the example app are displayed, and that they move. They cover about
+ * half of the screen, most of which is the fourth one: the first three only cover 3%.
+ */
 async function checkExample() {
   const first = device.screenshot();
   save('example app', first);
@@ -179,7 +182,7 @@ async function checkExample() {
     `${Math.round((changed / total) * 100)}% changed in a second`;
   console.log(`      ${summary}`);
   return {
-    ok: covered / total > 0.05 && changed / total > 0.005,
+    ok: covered / total > 0.3 && changed / total > 0.005,
     message: summary,
   };
 }
