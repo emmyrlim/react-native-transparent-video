@@ -14,10 +14,31 @@ class TransparentVideoViewManager: RCTViewManager {
     return false
   }
 
-  /// Seeks the video of the view with the given tag to `time`, in seconds.
+  // The commands of the views, called with the tag of the view
+
+  @objc(play:)
+  func play(_ reactTag: NSNumber) {
+    withView(reactTag) { $0.play() }
+  }
+
+  @objc(pause:)
+  func pause(_ reactTag: NSNumber) {
+    withView(reactTag) { $0.pause() }
+  }
+
+  @objc(stop:)
+  func stop(_ reactTag: NSNumber) {
+    withView(reactTag) { $0.stop() }
+  }
+
+  /// Seeks to `time`, in seconds.
   @objc(seek:time:)
   func seek(_ reactTag: NSNumber, time: NSNumber) {
     let seconds = time.doubleValue
+    withView(reactTag) { $0.seek(toSeconds: seconds) }
+  }
+
+  private func withView(_ reactTag: NSNumber, _ action: @escaping (TransparentVideoView) -> Void) {
     let bridge: RCTBridge? = self.bridge
     guard let uiManager: RCTUIManager = bridge?.uiManager else {
       return
@@ -27,7 +48,7 @@ class TransparentVideoViewManager: RCTViewManager {
       guard let view = manager?.view(forReactTag: reactTag) as? TransparentVideoView else {
         return
       }
-      view.seek(toSeconds: seconds)
+      action(view)
     }
   }
 }
@@ -48,6 +69,15 @@ class TransparentVideoView: UIView {
   private var hasEnded = false
   /// A seek requested before the video was ready
   private var pendingSeek: Double?
+  /// What was last sent with `onVideoPlaybackStateChange`
+  private var isPlaying = false
+  /// `true` when the video must be paused because nobody can see it
+  private var isOffscreen = false
+
+  /// The download of the current video, until it is there
+  private var download: VideoCache.Request?
+  /// The file of the current video, if it comes from the cache
+  private var cachedVideo: VideoCache.Video?
 
   private var statusObservation: NSKeyValueObservation?
   private var didPlayToEndObserver: NSObjectProtocol?
@@ -114,8 +144,15 @@ class TransparentVideoView: UIView {
     }
   }
 
+  @objc var pauseWhenOffscreen: Bool = false {
+    didSet {
+      updateVisibilityTracking()
+    }
+  }
+
   @objc var onVideoLoad: RCTDirectEventBlock?
   @objc var onVideoProgress: RCTDirectEventBlock?
+  @objc var onVideoPlaybackStateChange: RCTDirectEventBlock?
   @objc var onVideoEnd: RCTDirectEventBlock?
   @objc var onVideoError: RCTDirectEventBlock?
 
@@ -148,6 +185,7 @@ class TransparentVideoView: UIView {
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+    download?.cancel()
     tearDownPlayer()
   }
 
@@ -156,7 +194,10 @@ class TransparentVideoView: UIView {
   private func loadSource() {
     loadToken += 1
     let token = loadToken
+    download?.cancel()
+    download = nil
     tearDownPlayer()
+    reportPlaying(false)
 
     let source = VideoSource(src)
     guard source.uri != nil else {
@@ -174,11 +215,31 @@ class TransparentVideoView: UIView {
       return
     }
 
+    if source.isCached {
+      download = VideoCache.shared.load(url, headers: source.requestHeaders) { [weak self] result in
+        guard let strongSelf = self, strongSelf.loadToken == token else {
+          return
+        }
+        strongSelf.download = nil
+        switch result {
+        case .success(let video):
+          strongSelf.cachedVideo = video
+          strongSelf.load(AVURLAsset(url: video.url), token: token)
+        case .failure(let error):
+          strongSelf.sendError("Could not download the video: \(error.localizedDescription)")
+        }
+      }
+      return
+    }
+
     var options: [String: Any] = [:]
     if !source.requestHeaders.isEmpty {
       options["AVURLAssetHTTPHeaderFieldsKey"] = source.requestHeaders
     }
-    let asset = AVURLAsset(url: url, options: options)
+    load(AVURLAsset(url: url, options: options), token: token)
+  }
+
+  private func load(_ asset: AVURLAsset, token: Int) {
     let keys = ["tracks", "duration"]
     asset.loadValuesAsynchronously(forKeys: keys) { [weak self] in
       DispatchQueue.main.async {
@@ -230,6 +291,7 @@ class TransparentVideoView: UIView {
       forName: .AVPlayerItemFailedToPlayToEndTime, object: playerItem, queue: .main
     ) { [weak self] notification in
       let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+      self?.reportPlaying(false)
       self?.sendError("Could not play the video: \(error?.localizedDescription ?? "unknown error")")
     }
     statusObservation = playerItem.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
@@ -260,6 +322,7 @@ class TransparentVideoView: UIView {
     playerView.player = nil
     player = nil
     playerItem = nil
+    cachedVideo = nil
     duration = 0
     isReady = false
     hasEnded = false
@@ -295,6 +358,8 @@ class TransparentVideoView: UIView {
         applyPlaybackState()
       }
     case .failed:
+      isReady = false
+      reportPlaying(false)
       sendError("Could not load the video: \(item.error?.localizedDescription ?? "unknown error")")
     default:
       break
@@ -347,12 +412,32 @@ class TransparentVideoView: UIView {
     guard let player = player, isReady else {
       return
     }
-    if paused || hasEnded {
-      player.pause()
-    } else {
+    let shouldPlay = !paused && !hasEnded && !isOffscreen
+    if shouldPlay {
       // Setting a rate other than 0 starts playback at that rate
       player.rate = rate > 0 ? rate : 1.0
+    } else {
+      player.pause()
     }
+    reportPlaying(shouldPlay)
+  }
+
+  /// Starts or resumes the video. If it played to its end, it starts over.
+  func play() {
+    paused = false
+    if hasEnded {
+      seek(toSeconds: 0)
+    }
+  }
+
+  func pause() {
+    paused = true
+  }
+
+  /// Pauses the video, and goes back to its first frame.
+  func stop() {
+    paused = true
+    seek(toSeconds: 0)
   }
 
   private func playerItemDidPlayToEnd() {
@@ -368,6 +453,7 @@ class TransparentVideoView: UIView {
     } else {
       hasEnded = true
       sendProgress(time: player.currentTime())
+      reportPlaying(false)
       onVideoEnd?([:])
     }
   }
@@ -412,6 +498,15 @@ class TransparentVideoView: UIView {
     }
   }
 
+  /// Must be called whenever the video starts or stops playing.
+  private func reportPlaying(_ isPlaying: Bool) {
+    guard isPlaying != self.isPlaying else {
+      return
+    }
+    self.isPlaying = isPlaying
+    onVideoPlaybackStateChange?(["isPlaying": isPlaying])
+  }
+
   private func sendProgress(time: CMTime) {
     guard isReady, time.isNumeric else {
       return
@@ -424,7 +519,44 @@ class TransparentVideoView: UIView {
 
   private func sendError(_ message: String) {
     os_log("TransparentVideo error: %{public}@", message)
+    if let video = cachedVideo {
+      // It may not be a video at all, but a page of an access point for example: tries again to
+      // download it the next time
+      VideoCache.shared.remove(video)
+      cachedVideo = nil
+    }
     onVideoError?(["error": message])
+  }
+
+  // MARK: - Visibility
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    updateVisibilityTracking()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    updateVisibility()
+  }
+
+  private func updateVisibilityTracking() {
+    if pauseWhenOffscreen && window != nil {
+      VisibilityMonitor.shared.add(self)
+    } else {
+      VisibilityMonitor.shared.remove(self)
+    }
+    updateVisibility()
+  }
+
+  /// Called at regular intervals by the monitor.
+  func updateVisibility() {
+    let isOffscreen = pauseWhenOffscreen && !isOnScreen
+    guard isOffscreen != self.isOffscreen else {
+      return
+    }
+    self.isOffscreen = isOffscreen
+    applyPlaybackState()
   }
 
   // MARK: - Lifecycle callbacks

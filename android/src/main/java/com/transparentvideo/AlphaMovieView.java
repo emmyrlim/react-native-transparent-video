@@ -81,12 +81,14 @@ public class AlphaMovieView extends GLTextureView {
     private boolean looping = true;
     private boolean userPaused;
     private boolean hostPaused;
+    private boolean isOffscreen;
     private boolean muted;
     private float volume = 1f;
     private float rate = 1f;
     private int progressIntervalMs = DEFAULT_PROGRESS_INTERVAL_MS;
 
     private boolean hasEnded;
+    private boolean wasPlaying;
     private int pendingSeekMs = NOT_DEFINED;
     private int durationMs;
 
@@ -437,6 +439,7 @@ public class AlphaMovieView extends GLTextureView {
         hasEnded = true;
         stopTimers();
         notifyProgress();
+        notifyPlaybackState();
         if (playerListener != null) {
             playerListener.onEnd();
         }
@@ -459,8 +462,23 @@ public class AlphaMovieView extends GLTextureView {
         }
         state = PlayerState.ERROR;
         stopTimers();
+        notifyPlaybackState();
         if (playerListener != null) {
             playerListener.onError(message, what, extra);
+        }
+    }
+
+    /**
+     * Must be called whenever the player starts or stops playing.
+     */
+    private void notifyPlaybackState() {
+        boolean isPlaying = isPlaying();
+        if (isPlaying == wasPlaying) {
+            return;
+        }
+        wasPlaying = isPlaying;
+        if (playerListener != null) {
+            playerListener.onPlaybackStateChange(isPlaying);
         }
     }
 
@@ -628,6 +646,22 @@ public class AlphaMovieView extends GLTextureView {
         return userPaused;
     }
 
+    /**
+     * Pauses the video while nobody can see it. It does not change whether it is paused by the
+     * user: the video resumes when it is visible again, unless it was paused in the meantime.
+     */
+    public void setOffscreen(boolean isOffscreen) {
+        if (this.isOffscreen == isOffscreen) {
+            return;
+        }
+        this.isOffscreen = isOffscreen;
+        if (isOffscreen) {
+            pausePlayer();
+        } else if (shouldPlay() && !hasEnded) {
+            startPlayer();
+        }
+    }
+
     // endregion
 
     // region Lifecycle
@@ -666,7 +700,7 @@ public class AlphaMovieView extends GLTextureView {
     // region Playback control
 
     private boolean shouldPlay() {
-        return !userPaused && !hostPaused;
+        return !userPaused && !hostPaused && !isOffscreen;
     }
 
     private boolean isPrepared() {
@@ -714,6 +748,7 @@ public class AlphaMovieView extends GLTextureView {
         hasEnded = false;
         applyRate();
         startTimers();
+        notifyPlaybackState();
         if (isFirstStart && onVideoStartedListener != null) {
             onVideoStartedListener.onVideoStarted();
         }
@@ -730,6 +765,7 @@ public class AlphaMovieView extends GLTextureView {
             Log.w(TAG, "Could not pause the video: " + e.getMessage());
         }
         state = PlayerState.PAUSED;
+        notifyPlaybackState();
     }
 
     private void seekPlayer(int msec) {
@@ -750,6 +786,11 @@ public class AlphaMovieView extends GLTextureView {
      */
     public void start() {
         userPaused = false;
+        if (hasEnded) {
+            // Done now for the video to play later if it cannot yet, for example off-screen
+            hasEnded = false;
+            seekPlayer(0);
+        }
         if (shouldPlay()) {
             startPlayer();
         }
@@ -774,6 +815,7 @@ public class AlphaMovieView extends GLTextureView {
         mediaPlayer.reset();
         renderer.clearVideo();
         state = PlayerState.IDLE;
+        notifyPlaybackState();
         hasEnded = false;
         pendingSeekMs = NOT_DEFINED;
         durationMs = 0;
@@ -880,6 +922,11 @@ public class AlphaMovieView extends GLTextureView {
         void onLoad(int durationMs, int videoWidth, int videoHeight);
 
         void onProgress(int currentTimeMs, int durationMs);
+
+        /**
+         * The video started or stopped playing, whatever the reason.
+         */
+        void onPlaybackStateChange(boolean isPlaying);
 
         /**
          * The video played to its end. Not called while looping.

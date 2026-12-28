@@ -11,12 +11,15 @@ struct VideoSource {
     let type: String?
     let uri: String?
     let requestHeaders: [String: String]
+    /// Whether to keep the video on the device. Only applies to remote videos.
+    let isCached: Bool
 
     init(_ json: NSDictionary?) {
         guard let json = json else {
             self.type = nil
             self.uri = nil
             self.requestHeaders = [:]
+            self.isCached = false
             return
         }
         self.type = json["type"] as? String
@@ -34,6 +37,9 @@ struct VideoSource {
             }
         }
         self.requestHeaders = headers
+
+        let isRemote = self.uri?.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil
+        self.isCached = isRemote && json["cache"] as? Bool == true
     }
 
     /// The url of the video, or `nil` if the source has no (valid) uri.

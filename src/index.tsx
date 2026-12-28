@@ -15,7 +15,16 @@ import resolveAssetSource from 'react-native/Libraries/Image/resolveAssetSource'
 
 export type TransparentVideoSource =
   | number
-  | { uri: string; headers?: Record<string, string> };
+  | {
+      uri: string;
+      /** Sent with the requests of remote videos. */
+      headers?: Record<string, string>;
+      /**
+       * Whether to keep a remote video on the device, for it to be downloaded only once. It is
+       * downloaded entirely before it plays. Defaults to `false`.
+       */
+      cache?: boolean;
+    };
 
 /**
  * How the video is fitted into the view when their aspect ratios differ:
@@ -39,6 +48,10 @@ export type OnProgressData = {
   duration: number;
 };
 
+export type OnPlaybackStateChangeData = {
+  isPlaying: boolean;
+};
+
 export type OnErrorData = {
   /** Description of what went wrong. */
   error: string;
@@ -60,12 +73,19 @@ export type TransparentVideoProps = {
   rate?: number;
   /** How the video is fitted into the view. Defaults to `contain`. */
   resizeMode?: TransparentVideoResizeMode;
+  /**
+   * Whether the video is paused while no part of it is visible, for example when it is scrolled
+   * out of a list. It resumes from where it was. Defaults to `false`.
+   */
+  pauseWhenOffscreen?: boolean;
   /** How often `onProgress` is called, in milliseconds. Defaults to 250. */
   progressUpdateInterval?: number;
   /** Called when the video is loaded and ready to play. */
   onLoad?: (data: OnLoadData) => void;
   /** Called every `progressUpdateInterval` milliseconds while the video plays. */
   onProgress?: (data: OnProgressData) => void;
+  /** Called when the video starts or stops playing, whatever the reason. */
+  onPlaybackStateChange?: (data: OnPlaybackStateChangeData) => void;
   /** Called when the video reaches its end. Not called when it loops. */
   onEnd?: () => void;
   /** Called when the video cannot be loaded or played. */
@@ -75,16 +95,25 @@ export type TransparentVideoProps = {
 
 type NativeProps = {
   style?: StyleProp<ViewStyle>;
-  src: { uri: string; type: string; headers?: Record<string, string> };
+  src: {
+    uri: string;
+    type: string;
+    headers?: Record<string, string>;
+    cache: boolean;
+  };
   loop: boolean;
   paused: boolean;
   muted: boolean;
   volume: number;
   rate: number;
   resizeMode: TransparentVideoResizeMode;
+  pauseWhenOffscreen: boolean;
   progressUpdateInterval: number;
   onVideoLoad?: (event: NativeSyntheticEvent<OnLoadData>) => void;
   onVideoProgress?: (event: NativeSyntheticEvent<OnProgressData>) => void;
+  onVideoPlaybackStateChange?: (
+    event: NativeSyntheticEvent<OnPlaybackStateChangeData>
+  ) => void;
   onVideoEnd?: (event: NativeSyntheticEvent<{}>) => void;
   onVideoError?: (event: NativeSyntheticEvent<OnErrorData>) => void;
   testID?: string;
@@ -97,17 +126,38 @@ const TransparentVideoView = requireNativeComponent<NativeProps>(ComponentName);
 class TransparentVideo extends React.PureComponent<TransparentVideoProps> {
   private nativeRef = React.createRef<any>();
 
+  // The methods and the `paused` prop control the same thing: the last one that is used wins.
+
+  /** Starts or resumes the video. If it reached its end, it starts over. */
+  play() {
+    this.dispatchCommand('play');
+  }
+
+  /** Pauses the video. */
+  pause() {
+    this.dispatchCommand('pause');
+  }
+
+  /** Pauses the video, and goes back to its first frame. */
+  stop() {
+    this.dispatchCommand('stop');
+  }
+
   /**
    * Seeks to the given position, in seconds. If the video is not loaded yet,
    * the seek is applied as soon as it is. Seeking a video that reached its end
    * resumes playback, unless it is paused.
    */
   seek(seconds: number) {
+    this.dispatchCommand('seek', [seconds]);
+  }
+
+  private dispatchCommand(command: string, args: number[] = []) {
     const handle = findNodeHandle(this.nativeRef.current);
     if (handle == null) {
       return;
     }
-    UIManager.dispatchViewManagerCommand(handle, 'seek' as any, [seconds]);
+    UIManager.dispatchViewManagerCommand(handle, command as any, args);
   }
 
   private onVideoLoad = (event: NativeSyntheticEvent<OnLoadData>) => {
@@ -116,6 +166,12 @@ class TransparentVideo extends React.PureComponent<TransparentVideoProps> {
 
   private onVideoProgress = (event: NativeSyntheticEvent<OnProgressData>) => {
     this.props.onProgress?.(event.nativeEvent);
+  };
+
+  private onVideoPlaybackStateChange = ({
+    nativeEvent: { isPlaying },
+  }: NativeSyntheticEvent<OnPlaybackStateChangeData>) => {
+    this.props.onPlaybackStateChange?.({ isPlaying });
   };
 
   private onVideoEnd = () => {
@@ -135,9 +191,11 @@ class TransparentVideo extends React.PureComponent<TransparentVideoProps> {
       volume = 1,
       rate = 1,
       resizeMode = 'contain',
+      pauseWhenOffscreen = false,
       progressUpdateInterval = 250,
       onLoad,
       onProgress,
+      onPlaybackStateChange,
       onEnd,
       onError,
       ...rest
@@ -157,6 +215,8 @@ class TransparentVideo extends React.PureComponent<TransparentVideoProps> {
           uri,
           type: source.type || '',
           headers: source.headers,
+          // Images have a prop of the same name, which is a string
+          cache: source.cache === true,
         }}
         loop={loop}
         paused={paused}
@@ -164,10 +224,14 @@ class TransparentVideo extends React.PureComponent<TransparentVideoProps> {
         volume={volume}
         rate={rate}
         resizeMode={resizeMode}
+        pauseWhenOffscreen={pauseWhenOffscreen}
         // Progress events are only sent over the bridge if someone listens to them
         progressUpdateInterval={onProgress ? progressUpdateInterval : 0}
         onVideoLoad={onLoad ? this.onVideoLoad : undefined}
         onVideoProgress={onProgress ? this.onVideoProgress : undefined}
+        onVideoPlaybackStateChange={
+          onPlaybackStateChange ? this.onVideoPlaybackStateChange : undefined
+        }
         onVideoEnd={onEnd ? this.onVideoEnd : undefined}
         onVideoError={onError ? this.onVideoError : undefined}
       />

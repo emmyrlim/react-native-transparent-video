@@ -44,9 +44,19 @@ type State = {
   id: number;
   props: TransparentVideoProps | null;
   size: { width: number; height: number };
+  /** Whether views are removed from the window when they are scrolled away, as when navigating */
+  removesHiddenViews: boolean;
+  /** Whether there is a second video, with the same props */
+  hasTwin: boolean;
 };
 
-const hidden: State = { id: 0, props: null, size: { width: 240, height: 160 } };
+const hidden: State = {
+  id: 0,
+  props: null,
+  size: { width: 240, height: 160 },
+  removesHiddenViews: true,
+  hasTwin: false,
+};
 
 export default function E2EApp() {
   const [state, setState] = useState<State>(hidden);
@@ -62,6 +72,7 @@ export default function E2EApp() {
     const listeners = {
       onLoad: record('load'),
       onProgress: record('progress'),
+      onPlaybackStateChange: record('state'),
       onEnd: record('end'),
       onError: record('error'),
       progressUpdateInterval: 100,
@@ -69,19 +80,24 @@ export default function E2EApp() {
 
     const stage: Stage = {
       events: events.current,
-      mount: (props, size = hidden.size) => {
+      mount: (props, options) => {
         events.current.length = 0;
         setState(({ id }) => ({
+          ...hidden,
+          ...options,
           id: id + 1,
           props: { ...listeners, ...props },
-          size,
         }));
       },
       update: (props) =>
         setState((s) => ({ ...s, props: { ...s.props, ...props } })),
       unmount: () => setState((s) => ({ ...s, props: null })),
+      play: () => video.current?.play(),
+      pause: () => video.current?.pause(),
+      stop: () => video.current?.stop(),
       seek: (seconds) => video.current?.seek(seconds),
-      scrollAway: () => scroll.current?.scrollTo({ y: 1000, animated: false }),
+      scrollAway: (distance = 1000) =>
+        scroll.current?.scrollTo({ y: distance, animated: false }),
       scrollBack: () => scroll.current?.scrollTo({ y: 0, animated: false }),
       showExample: () => setShowsExample(true),
       checkPixels: async (name, points) => {
@@ -149,9 +165,19 @@ export default function E2EApp() {
           ]}
         />
       ))}
-      {/* Views that are scrolled away are removed from the window, as when navigating */}
-      <ScrollView ref={scroll} style={styles.stage} removeClippedSubviews>
+      <ScrollView
+        ref={scroll}
+        style={styles.stage}
+        removeClippedSubviews={state.removesHiddenViews}
+      >
         <View style={styles.slot} collapsable={false}>
+          {state.props && state.hasTwin && (
+            <TransparentVideo
+              key={`twin ${state.id}`}
+              {...state.props}
+              style={[styles.twin, state.size]}
+            />
+          )}
           {state.props && (
             <TransparentVideo
               key={state.id}
@@ -196,6 +222,9 @@ const styles = StyleSheet.create({
   slot: {
     width: 240,
     height: 240,
+  },
+  twin: {
+    position: 'absolute',
   },
   filler: {
     height: 2000,
