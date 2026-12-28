@@ -106,11 +106,13 @@ export default function E2EApp() {
       await post('/start', { scenarios: scenarios.map(({ name }) => name) });
       for (const { name, test } of scenarios) {
         let error: string | null = null;
+        let isSkipped = false;
         await post('/scenario', { name });
         try {
           await test(stage);
         } catch (e: any) {
           error = `${e?.message ?? e}`;
+          isSkipped = !!e?.isSkipped;
         }
         const recent = events.current
           .slice(-12)
@@ -120,7 +122,7 @@ export default function E2EApp() {
                 e.currentTime != null ? ` ${e.currentTime.toFixed(2)}` : ''
               }`
           );
-        await post('/result', { name, error, events: recent });
+        await post('/result', { name, error, isSkipped, events: recent });
       }
       await post('/done', {});
     };

@@ -11,6 +11,9 @@ const pattern = require('./videos/pattern.mp4');
 const patternWithOneKeyFrame = require('./videos/one-key-frame.mp4');
 // 2 seconds, 160x160, opaque magenta. Its sound track is longer than its picture.
 const magenta = require('./videos/magenta.mp4');
+// A video of the example app, 1100x2190, and the same one at half its size, without sound
+const example = require('../assets/videos/1.mp4');
+const exampleAtHalfSize = require('./videos/example-half-size.mp4');
 
 export type StageEvent = {
   type: 'load' | 'progress' | 'end' | 'error';
@@ -45,6 +48,11 @@ export async function post(path: string, body: object): Promise<any> {
     body: JSON.stringify(body),
   });
   return response.json();
+}
+
+/** Thrown by the scenarios that the device cannot run */
+export class Skipped extends Error {
+  isSkipped = true;
 }
 
 const sleep = (ms: number) =>
@@ -144,6 +152,8 @@ async function sendToBackground() {
   await until('the app to come back', () => isBack, 60000);
   subscription?.remove?.();
 }
+
+let canPlayExample = true;
 
 export const scenarios: {
   name: string;
@@ -498,8 +508,36 @@ export const scenarios: {
     },
   },
   {
+    name: 'plays a video of the example app at half its size',
+    test: async (stage) => {
+      await open(stage, { source: exampleAtHalfSize });
+      await until('progress', () => position(stage) > 0.5);
+      check(count(stage, 'error') === 0, 'onError was called');
+    },
+  },
+  {
+    name: 'plays a video of the example app, or reports that it cannot',
+    test: async (stage) => {
+      stage.mount({ source: example });
+      await until(
+        'progress or onError',
+        () => position(stage) > 0.5 || count(stage, 'error') > 0
+      );
+      const error = stage.events.find((event) => event.type === 'error')?.error;
+      if (error) {
+        canPlayExample = false;
+        await sleep(1000);
+        check(count(stage, 'error') === 1, 'onError was called several times');
+        throw new Skipped(`the device cannot decode it, ${error}`);
+      }
+    },
+  },
+  {
     name: 'runs the example app',
     test: async (stage) => {
+      if (!canPlayExample) {
+        throw new Skipped('the device cannot decode its videos');
+      }
       stage.showExample();
       await sleep(4000);
       const result = await post('/example', {});

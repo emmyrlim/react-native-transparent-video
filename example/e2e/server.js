@@ -170,7 +170,8 @@ let headers = [];
 let timer;
 
 function finish(problem) {
-  const failed = results.filter(({ error }) => error);
+  const skipped = results.filter(({ isSkipped }) => isSkipped);
+  const failed = results.filter(({ error, isSkipped }) => error && !isSkipped);
   const missing = expected.filter(
     (name) => !results.some((result) => result.name === name)
   );
@@ -183,8 +184,11 @@ function finish(problem) {
     }
   }
   console.log(
-    `\n${platform}: ${results.length - failed.length} passed, ` +
-      `${failed.length} failed, ${missing.length} not run`
+    `\n${platform}: ${
+      results.length - failed.length - skipped.length
+    } passed, ` +
+      `${failed.length} failed, ${skipped.length} skipped, ` +
+      `${missing.length} not run`
   );
   missing.forEach((name) => console.log(`  not run: ${name}`));
   const ok =
@@ -210,6 +214,10 @@ const handlers = {
   '/scenario': ({ name }) => device.log?.(name),
   '/result': (result) => {
     results.push(result);
+    if (result.isSkipped) {
+      console.log(`skip  ${result.name}\n      ${result.error}`);
+      return;
+    }
     console.log(`${result.error ? 'FAIL' : 'pass'}  ${result.name}`);
     if (result.error) {
       console.log(`      ${result.error}`);
