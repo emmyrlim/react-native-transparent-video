@@ -540,8 +540,12 @@ export const scenarios: {
       }
       stage.showExample();
       await sleep(4000);
-      const result = await post('/example', {});
-      check(result.ok, result.message);
+      const first = await post('/example', {});
+      check(first.ok, first.message);
+      // Leaves it the time to run out of something, it once crashed after 5 seconds
+      await sleep(12000);
+      const second = await post('/example', {});
+      check(second.ok, `later, ${second.message}`);
     },
   },
 ];

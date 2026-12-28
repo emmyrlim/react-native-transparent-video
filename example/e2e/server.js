@@ -32,6 +32,12 @@ const devices = {
       run('adb', 'shell', 'am', 'start', '-n', `${ANDROID_APP}/.MainActivity`),
     leave: () => run('adb', 'shell', 'input', 'keyevent', 'KEYCODE_HOME'),
     screenshot: () => run('adb', 'exec-out', 'screencap', '-p'),
+    isRunning: () => {
+      // `pidof` may be missing on old versions, where `ps` lists all the processes
+      const pattern = `[c]${ANDROID_APP.slice(1)}`;
+      const command = `pidof ${ANDROID_APP} || ps | grep '${pattern}' || true`;
+      return run('adb', 'shell', command).toString().trim().length > 0;
+    },
     // Tells which scenario the messages of the device's log are about
     log: (message) => run('adb', 'shell', `log -t E2E '${message}'`),
   },
@@ -44,6 +50,12 @@ const devices = {
       run('xcrun', 'simctl', 'io', 'booted', 'screenshot', '--type=png', file);
       return fs.readFileSync(file);
     },
+    isRunning: () =>
+      // The first column is the identifier of the process, or a dash
+      run('xcrun', 'simctl', 'spawn', 'booted', 'launchctl', 'list')
+        .toString()
+        .split('\n')
+        .some((line) => line.includes(IOS_APP) && /^\d/.test(line)),
   },
 };
 const device = devices[platform];
@@ -154,6 +166,9 @@ async function checkExample() {
       changed += differs(a.data, (c) => b.data[o + c]) ? 1 : 0;
     }
   }
+  if (!device.isRunning()) {
+    return { ok: false, message: 'the app is not running anymore' };
+  }
   const summary =
     `videos cover ${Math.round((covered / total) * 100)}% of the screen, ` +
     `${Math.round((changed / total) * 100)}% changed in a second`;
@@ -194,6 +209,24 @@ function finish(problem) {
   const ok =
     !problem && results.length > 0 && !failed.length && !missing.length;
   process.exit(ok ? 0 : 1);
+}
+
+/** Notices right away that the app crashed, instead of waiting for the timeout */
+function watchApp() {
+  let misses = 0;
+  setInterval(() => {
+    if (!expected.length) {
+      return;
+    }
+    try {
+      misses = device.isRunning() ? 0 : misses + 1;
+    } catch (e) {
+      console.log(`Could not tell whether the app is running: ${e.message}`);
+    }
+    if (misses >= 2) {
+      finish('The app is not running anymore, it must have crashed');
+    }
+  }, 3000);
 }
 
 function keepAlive() {
@@ -291,6 +324,7 @@ if (require.main === module) {
   server.listen(PORT, () => {
     keepAlive();
     device.launch();
+    watchApp();
   });
 }
 module.exports = { comparePixels };
