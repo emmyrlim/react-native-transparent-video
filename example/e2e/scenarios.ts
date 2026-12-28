@@ -539,8 +539,13 @@ export const scenarios: {
         throw new Skipped('the device cannot decode its videos');
       }
       stage.showExample();
-      await sleep(4000);
-      const first = await post('/example', {});
+      // Emulators take a while to decode six large videos: the layers appear one after the other
+      const start = Date.now();
+      let first;
+      do {
+        await sleep(3000);
+        first = await post('/example', {});
+      } while (!first.ok && Date.now() - start < 90000);
       check(first.ok, first.message);
       // Leaves it the time to run out of something, it once crashed after 5 seconds
       await sleep(12000);
