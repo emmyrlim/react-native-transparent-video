@@ -118,6 +118,10 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
 
     private SurfaceTexture surface;
     private boolean updateSurface = false;
+    // Whether the frames that are received belong to the current video, and whether there is one
+    // to draw. Both are guarded by this object's lock.
+    private boolean acceptsFrames = false;
+    private boolean hasFrame = false;
     private boolean updateShader = false;
 
     private static int GL_TEXTURE_EXTERNAL_OES = 0x8D65;
@@ -147,6 +151,7 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
 
     @Override
     public void onDrawFrame(GL10 glUnused) {
+        boolean shouldDraw;
         synchronized (this) {
             if (updateSurface) {
                 surface.updateTexImage();
@@ -157,9 +162,14 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
                 initializeShader();
                 updateShader = false;
             }
+            shouldDraw = hasFrame;
         }
         GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT | GLES20.GL_COLOR_BUFFER_BIT);
+        if (!shouldDraw) {
+            // The texture is empty or holds a frame of a video that was unloaded
+            return;
+        }
 
         // The view is composited as premultiplied alpha: colours are multiplied by the alpha of
         // the video, but the alpha itself must be written as is. Using the same factors for both
@@ -290,19 +300,47 @@ class VideoRenderer implements GLTextureView.Renderer, SurfaceTexture.OnFrameAva
         GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER,
                 GLES20.GL_LINEAR);
 
-        surface = new SurfaceTexture(textureID);
-        surface.setOnFrameAvailableListener(this);
-
-        Surface surface = new Surface(this.surface);
-        onSurfacePrepareListener.surfacePrepared(surface);
-
+        SurfaceTexture surfaceTexture = new SurfaceTexture(textureID);
         synchronized (this) {
+            // Done before the surface is handed over, not to miss a frame that is drawn right away
+            surface = surfaceTexture;
             updateSurface = false;
+            hasFrame = false;
         }
+        surfaceTexture.setOnFrameAvailableListener(this);
+        onSurfacePrepareListener.surfacePrepared(new Surface(surfaceTexture));
     }
 
     synchronized public void onFrameAvailable(SurfaceTexture surface) {
+        if (surface != this.surface) {
+            return;
+        }
         updateSurface = true;
+        if (acceptsFrames) {
+            hasFrame = true;
+        }
+    }
+
+    /**
+     * Must be called when a video is loaded, before it draws anything.
+     */
+    synchronized void onVideoLoaded() {
+        acceptsFrames = true;
+    }
+
+    /**
+     * Clears the view until another video is loaded. Frames of the previous video that are still
+     * on their way are ignored.
+     */
+    synchronized void clearVideo() {
+        acceptsFrames = false;
+        hasFrame = false;
+        videoWidth = 0;
+        videoHeight = 0;
+    }
+
+    synchronized boolean hasFrame() {
+        return hasFrame;
     }
 
     synchronized public void refreshShader() {
