@@ -3,7 +3,6 @@ on:
   push:
     branches:
       - main
-      - claude/e2e-tests
   pull_request:
   workflow_dispatch:
 
@@ -82,6 +81,7 @@ jobs:
         shell: bash {0}
 
       - name: Run the tests
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}

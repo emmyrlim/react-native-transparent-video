@@ -5,9 +5,23 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p e2e-output
 
-adb wait-for-device
-adb reverse tcp:8099 tcp:8099
-adb install -r android/app/build/outputs/apk/release/app-release.apk || exit 1
+install_app() {
+  timeout 60 adb wait-for-device &&
+    timeout 30 adb reverse tcp:8099 tcp:8099 &&
+    timeout 180 adb install -r android/app/build/outputs/apk/release/app-release.apk
+}
+
+# The connection to the emulator hangs at times
+for attempt in 1 2 3; do
+  install_app && break
+  echo "Could not install the app, attempt $attempt"
+  if [ "$attempt" -eq 3 ]; then
+    exit 1
+  fi
+  timeout 30 adb kill-server
+  sleep 5
+done
+
 adb logcat -c
 adb logcat -v time >e2e-output/device.log &
 LOGCAT=$!
