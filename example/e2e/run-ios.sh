@@ -21,7 +21,7 @@ STATUS=$?
 kill $LOG
 rm -f e2e-output/.screenshot.png
 echo "--- Log of the app"
-grep -E "TransparentVideo error|Video composition|exception|Exception|JavaScript|fatal|ReactNative|react" e2e-output/device.log | tail -${LOG_LINES:-60} | cut -c1-300
+grep -E "TransparentVideo error|Video composition error|Terminating app|Fatal error|com.facebook.react.log" e2e-output/device.log | tail -${LOG_LINES:-60} | cut -c1-300
 find ~/Library/Logs/DiagnosticReports -name 'TransparentVideoExample*' 2>/dev/null | while read -r report; do
   echo "--- $report"
   cp "$report" e2e-output/

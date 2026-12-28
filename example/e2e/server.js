@@ -20,7 +20,12 @@ const outputDir = path.resolve(process.argv[3] || 'e2e-output');
 fs.mkdirSync(outputDir, { recursive: true });
 
 const run = (command, ...args) =>
-  execFileSync(command, args, { maxBuffer: 100 * 1024 * 1024, timeout: 60000 });
+  execFileSync(command, args, {
+    maxBuffer: 100 * 1024 * 1024,
+    timeout: 60000,
+    // Keeps what the commands print out of the results. It is part of the error if they fail.
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const ANDROID_APP = 'com.transparentvideoexample';
