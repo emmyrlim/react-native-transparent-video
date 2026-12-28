@@ -13,14 +13,15 @@ import Animated, {
 
 const OFFSET = 50;
 const PI = Math.PI;
+// Must not be created on each render: the sensor would be registered again each time and, as
+// react-native-reanimated 2.9 does not unregister them on Android, the app would end up crashing
+const SENSOR_CONFIG = { interval: 10 };
 
 type Props = TransparentVideoProps & { zIndex: number };
 
 const ParallaxVideo = React.forwardRef<TransparentVideo, Props>(
   ({ zIndex, ...videoProps }, ref) => {
-    const sensor = useAnimatedSensor(SensorType.ACCELEROMETER, {
-      interval: 10,
-    });
+    const sensor = useAnimatedSensor(SensorType.ACCELEROMETER, SENSOR_CONFIG);
 
     const layerStyle = useAnimatedStyle(() => {
       let { x, y, z } = sensor.sensor.value;
