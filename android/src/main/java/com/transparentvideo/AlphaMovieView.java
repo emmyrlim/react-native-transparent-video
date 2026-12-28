@@ -453,7 +453,8 @@ public class AlphaMovieView extends GLTextureView {
 
     private void fail(String message, int what, int extra) {
         Log.e(TAG, message);
-        if (state == PlayerState.RELEASED) {
+        // A failure is often followed by others, caused by calls made before it was known
+        if (state == PlayerState.RELEASED || state == PlayerState.ERROR) {
             return;
         }
         state = PlayerState.ERROR;

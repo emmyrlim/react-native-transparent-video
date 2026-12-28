@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import UIKit
 import os.log
 
@@ -304,8 +305,14 @@ class TransparentVideoView: UIView {
     let filter = AlphaFrameFilter(renderingMode: .builtInFilter)
     let composition = AVMutableVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
       do {
-        let (inputImage, maskImage) = request.sourceImage.verticalSplit()
-        let outputImage = try filter.process(inputImage, mask: maskImage)
+        let sourceImage = request.sourceImage
+        let (inputImage, maskImage) = sourceImage.verticalSplit()
+        // Core Image makes the values of the images linear, as it takes them for colours. This is
+        // right for the picture, but the mask holds opacities, that must be used as they are:
+        // what is half transparent would end up being only 26% opaque.
+        let colorSpace = sourceImage.colorSpace ?? CGColorSpace(name: CGColorSpace.itur_709)
+        let opacityImage = colorSpace.flatMap { maskImage.matchedFromWorkingSpace(to: $0) }
+        let outputImage = try filter.process(inputImage, mask: opacityImage ?? maskImage)
         return request.finish(with: outputImage, context: nil)
       } catch {
         os_log("Video composition error: %{public}@", String(describing: error))
