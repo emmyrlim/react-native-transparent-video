@@ -10,6 +10,7 @@ class TransparentVideoEvent extends Event<TransparentVideoEvent> {
 
   static final String LOAD = "topVideoLoad";
   static final String PROGRESS = "topVideoProgress";
+  static final String PLAYBACK_STATE_CHANGE = "topVideoPlaybackStateChange";
   static final String END = "topVideoEnd";
   static final String ERROR = "topVideoError";
 

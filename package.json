@@ -7,9 +7,13 @@
   "types": "lib/typescript/index.d.ts",
   "react-native": "src/index",
   "source": "src/index",
+  "bin": {
+    "convert-transparent-video": "bin/convert-transparent-video.js"
+  },
   "files": [
     "src",
     "lib",
+    "bin",
     "android",
     "ios",
     "cpp",

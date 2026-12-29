@@ -190,6 +190,7 @@ async function checkExample() {
 let expected = [];
 const results = [];
 let headers = [];
+const requests = {};
 let timer;
 
 function finish(problem) {
@@ -276,15 +277,41 @@ const handlers = {
     }, 300);
   },
   '/headers': () => ({ headers }),
+  '/requests': ({ path: url }) => ({ count: requests[url] || 0 }),
   '/crash': ({ message }) => setImmediate(() => finish(message)),
   '/done': () => setImmediate(() => finish()),
 };
+
+/** Videos that are slow to come. Some are not there, or not videos, the first time. */
+function serveCached({ url }, response) {
+  const isFirst = requests[url] === 1;
+  setTimeout(() => {
+    if (isFirst && url.includes('/missing-')) {
+      response.writeHead(404).end();
+    } else if (isFirst && url.includes('/broken-')) {
+      response.writeHead(200, { 'Content-Type': 'text/html' });
+      response.end('<html><body>Log in to use this network</body></html>');
+    } else {
+      const video = fs.readFileSync(path.join(__dirname, 'videos/pattern.mp4'));
+      response.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Length': video.length,
+      });
+      response.end(video);
+    }
+  }, 700);
+}
 
 const server = http.createServer((request, response) => {
   if (request.method === 'GET' || request.method === 'HEAD') {
     console.log(
       `      ${request.method} ${request.url} ${request.headers.range || ''}`
     );
+    requests[request.url] = (requests[request.url] || 0) + 1;
+    if (request.url.startsWith('/cached/')) {
+      serveCached(request, response);
+      return;
+    }
     if (request.url !== '/Pattern.mp4') {
       response.writeHead(404).end();
       return;

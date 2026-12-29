@@ -17,6 +17,9 @@ public class TransparentVideoViewManager extends SimpleViewManager<TransparentVi
 
   public static final String REACT_CLASS = "TransparentVideoView";
 
+  private static final String COMMAND_PLAY = "play";
+  private static final String COMMAND_PAUSE = "pause";
+  private static final String COMMAND_STOP = "stop";
   private static final String COMMAND_SEEK = "seek";
 
   public TransparentVideoViewManager(ReactApplicationContext reactContext) {
@@ -80,11 +83,32 @@ public class TransparentVideoViewManager extends SimpleViewManager<TransparentVi
     view.getMovieView().setProgressUpdateInterval(Math.round(intervalMs));
   }
 
+  @ReactProp(name = "pauseWhenOffscreen", defaultBoolean = false)
+  public void setPauseWhenOffscreen(TransparentVideoView view, boolean pauseWhenOffscreen) {
+    view.setPauseWhenOffscreen(pauseWhenOffscreen);
+  }
+
   @Override
   public void receiveCommand(
       @NonNull TransparentVideoView view, String commandId, @Nullable ReadableArray args) {
-    if (COMMAND_SEEK.equals(commandId) && args != null && args.size() > 0) {
-      view.seekTo(args.getDouble(0));
+    switch (commandId) {
+      case COMMAND_PLAY:
+        view.getMovieView().start();
+        break;
+      case COMMAND_PAUSE:
+        view.getMovieView().pause();
+        break;
+      case COMMAND_STOP:
+        view.getMovieView().pause();
+        view.seekTo(0);
+        break;
+      case COMMAND_SEEK:
+        if (args != null && args.size() > 0) {
+          view.seekTo(args.getDouble(0));
+        }
+        break;
+      default:
+        break;
     }
   }
 
@@ -94,6 +118,8 @@ public class TransparentVideoViewManager extends SimpleViewManager<TransparentVi
     Map<String, Object> events = new HashMap<>();
     events.put(TransparentVideoEvent.LOAD, registrationName("onVideoLoad"));
     events.put(TransparentVideoEvent.PROGRESS, registrationName("onVideoProgress"));
+    events.put(TransparentVideoEvent.PLAYBACK_STATE_CHANGE,
+      registrationName("onVideoPlaybackStateChange"));
     events.put(TransparentVideoEvent.END, registrationName("onVideoEnd"));
     events.put(TransparentVideoEvent.ERROR, registrationName("onVideoError"));
     return events;

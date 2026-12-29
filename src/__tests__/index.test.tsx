@@ -24,26 +24,32 @@ describe('TransparentVideo', () => {
     );
 
     expect(nativeProps(tree)).toMatchObject({
-      src: { uri: 'https://x/y.mp4', type: '' },
+      src: { uri: 'https://x/y.mp4', type: '', cache: false },
       loop: true,
       paused: false,
       muted: false,
       volume: 1,
       rate: 1,
       resizeMode: 'contain',
+      pauseWhenOffscreen: false,
     });
   });
 
   it('forwards playback props to the native view', () => {
     const tree = render(
       <TransparentVideo
-        source={{ uri: 'https://x/y.mp4', headers: { Authorization: 'abc' } }}
+        source={{
+          uri: 'https://x/y.mp4',
+          headers: { Authorization: 'abc' },
+          cache: true,
+        }}
         loop={false}
         paused
         muted
         volume={0.5}
         rate={2}
         resizeMode="cover"
+        pauseWhenOffscreen
         testID="video"
       />
     );
@@ -53,6 +59,7 @@ describe('TransparentVideo', () => {
         uri: 'https://x/y.mp4',
         type: '',
         headers: { Authorization: 'abc' },
+        cache: true,
       },
       loop: false,
       paused: true,
@@ -60,8 +67,19 @@ describe('TransparentVideo', () => {
       volume: 0.5,
       rate: 2,
       resizeMode: 'cover',
+      pauseWhenOffscreen: true,
       testID: 'video',
     });
+  });
+
+  it('ignores the cache policies of images', () => {
+    const tree = render(
+      <TransparentVideo
+        source={{ uri: 'https://x/y.mp4', cache: 'force-cache' }}
+      />
+    );
+
+    expect(nativeProps(tree).src.cache).toBe(false);
   });
 
   it('turns absolute paths into file uris', () => {
@@ -86,6 +104,7 @@ describe('TransparentVideo', () => {
     const props = nativeProps(tree);
     expect(props.onVideoLoad).toBeUndefined();
     expect(props.onVideoProgress).toBeUndefined();
+    expect(props.onVideoPlaybackStateChange).toBeUndefined();
     expect(props.onVideoEnd).toBeUndefined();
     expect(props.onVideoError).toBeUndefined();
     expect(props.progressUpdateInterval).toBe(0);
@@ -94,6 +113,7 @@ describe('TransparentVideo', () => {
   it('unwraps native events before calling the listeners', () => {
     const onLoad = jest.fn();
     const onProgress = jest.fn();
+    const onPlaybackStateChange = jest.fn();
     const onEnd = jest.fn();
     const onError = jest.fn();
     const tree = render(
@@ -102,6 +122,7 @@ describe('TransparentVideo', () => {
         progressUpdateInterval={100}
         onLoad={onLoad}
         onProgress={onProgress}
+        onPlaybackStateChange={onPlaybackStateChange}
         onEnd={onEnd}
         onError={onError}
       />
@@ -117,6 +138,9 @@ describe('TransparentVideo', () => {
     props.onVideoProgress({ nativeEvent: progressData });
     expect(onProgress).toHaveBeenCalledWith(progressData);
 
+    props.onVideoPlaybackStateChange({ nativeEvent: { isPlaying: true } });
+    expect(onPlaybackStateChange).toHaveBeenCalledWith({ isPlaying: true });
+
     props.onVideoEnd({ nativeEvent: {} });
     expect(onEnd).toHaveBeenCalledWith();
 
@@ -124,7 +148,7 @@ describe('TransparentVideo', () => {
     expect(onError).toHaveBeenCalledWith({ error: 'nope' });
   });
 
-  describe('seek', () => {
+  describe('methods', () => {
     // The renderer `findNodeHandle` comes from, which `react-native` requires lazily
     const ReactNativeRenderer = require('react-native/Libraries/Renderer/shims/ReactNative');
     let dispatch: jest.SpyInstance;
@@ -142,28 +166,34 @@ describe('TransparentVideo', () => {
       findNodeHandle.mockRestore();
     });
 
-    it('dispatches a seek command to the native view', () => {
+    it('dispatch commands to the native view', () => {
       findNodeHandle.mockReturnValue(42);
       const ref = React.createRef<TransparentVideo>();
       render(
         <TransparentVideo ref={ref} source={{ uri: 'https://x/y.mp4' }} />
       );
 
+      ref.current!.play();
+      ref.current!.pause();
+      ref.current!.stop();
       ref.current!.seek(1.25);
 
-      expect(dispatch).toHaveBeenCalledTimes(1);
-      expect(dispatch.mock.calls[0]![0]).toBe(42);
-      expect(dispatch.mock.calls[0]![1]).toBe('seek');
-      expect(dispatch.mock.calls[0]![2]).toEqual([1.25]);
+      expect(dispatch.mock.calls).toEqual([
+        [42, 'play', []],
+        [42, 'pause', []],
+        [42, 'stop', []],
+        [42, 'seek', [1.25]],
+      ]);
     });
 
-    it('does nothing when the native view is not mounted', () => {
+    it('do nothing when the native view is not mounted', () => {
       findNodeHandle.mockReturnValue(null);
       const ref = React.createRef<TransparentVideo>();
       render(
         <TransparentVideo ref={ref} source={{ uri: 'https://x/y.mp4' }} />
       );
 
+      ref.current!.play();
       ref.current!.seek(1);
 
       expect(dispatch).not.toHaveBeenCalled();
