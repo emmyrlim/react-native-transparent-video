@@ -5,6 +5,10 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      ios-runner:
+        description: Machine of the iOS tests, macos-15-intel when no macos-15 is available
+        default: macos-15
 
 env:
   # Bundles the end-to-end tests in the example app, in place of the example
@@ -101,7 +105,7 @@ jobs:
 
   ios:
     name: iOS
-    runs-on: macos-15
+    runs-on: ${{ inputs.ios-runner || 'macos-15' }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
